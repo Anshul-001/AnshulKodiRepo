@@ -20,10 +20,9 @@ import re
 import importlib
 import tempfile
 import time
-import unicodedata
 
 import six
-from resources.lib import cache, client, control, experience, parallel, streams
+from resources.lib import cache, client, control, experience, parallel, search_results, streams, widget_input
 from resources.lib.base import Scraper, check_hosted_media
 from resources.scrapers import *  # NoQA
 from six.moves import urllib_parse, urllib_request
@@ -49,6 +48,7 @@ def clear_cache():
     """
     msg = 'Cached Data has been cleared'
     cache.cache_clear()
+    experience.database().clear('search_results')
     control.notify(msg)
 
 
@@ -179,20 +179,6 @@ SEARCH_EXCLUDED = {'tyogi', 'hflinks', 'wompk'}
 CATALOG_SEARCH = {'ary', 'geo', 'hum'}
 
 
-def search_title(value):
-    value = re.sub(r'\[/?(?:COLOR[^\]]*|I|B)\]', '', value, flags=re.I)
-    value = unicodedata.normalize('NFC', value.casefold())
-    # Indic vowel signs and other combining marks belong to their words.
-    return ' '.join(''.join(char if char.isalnum() or unicodedata.category(char).startswith('M')
-                            else ' ' for char in value).split())
-
-
-def search_matches(title, terms):
-    words = title.split()
-    return (all(term in words for term in terms[:-1])
-            and any(word.startswith(terms[-1]) for word in words))
-
-
 def _search_site(job, deadline, stop):
     site, query, language = job
     with client.request_budget(deadline, stop):
@@ -209,7 +195,7 @@ def _search_site(job, deadline, stop):
             return [(site, mode, item) for item in items if not item[0].startswith('Next Page')]
         if site not in CATALOG_SEARCH:
             return []
-        terms = search_title(query).split()
+        terms = search_results.search_title(query).split()
         results = []
         for target in menu.values():
             path, _, override = target.partition('MMMM')
@@ -218,70 +204,138 @@ def _search_site(job, deadline, stop):
             shows, mode = cache.get(scraper.get_second, cache_duration, path)
             results.extend((site, mode, item) for item in shows
                            if not item[0].startswith('Next Page')
-                           and search_matches(search_title(item[0]), terms))
+                           and search_results.search_matches(search_results.search_title(item[0]), terms))
         return results
 
 
-def global_search(query=None, widget=False):
-    if query is None and not widget:
-        query = control.keyboard_query('Search movies & shows')
-    query = (query or '').strip()[:160]
-    normalized = search_title(query)
-    if not normalized:
-        experience.finish([], cache_to_disc=not widget)
-        return
-    dialog = None
-    if not widget:
-        dialog = control.DialogProgress()
-        dialog.create('Searching your sources', query)
-    health = {item['site']: item for item in experience.database().items('health')}
-    enabled = [site for site in experience.enabled_sources() if site not in SEARCH_EXCLUDED
-               and (not widget or site != 'gmala')
-               and (health.get(site, {}).get('available') is not False
-                    or time.time() - health[site]['updated'] >= 1800)]
+def _search_jobs(enabled, query):
     jobs = [(site, query, None) for site in enabled if site != 'einthusan']
     if 'einthusan' in enabled:
         from resources.scrapers.einthusan import SEARCH_LANGUAGES
         jobs.extend(('einthusan', query, language) for language in SEARCH_LANGUAGES)
+    return jobs
+
+
+def _collect_search(jobs, query, widget, cancelled, dialog, timings):
+    alternate = search_results.variant(query)
+    jobs = search_results.prioritize(jobs, timings)
+    per_provider = 4.0 if widget else 7.0
+    total_time = 9.0 if widget else 25.0
+    retry_time = 3.0 if alternate else 0.0
+
+    def run(job, deadline, stop):
+        start = time.monotonic()
+        budget = 6.0 if widget and job[0] == 'einthusan' else per_provider
+        items = _search_site(job, min(deadline, start + budget), stop)
+        return time.monotonic() - start, items
 
     def progress(done, total):
-        if dialog:
-            dialog.update(int(done * 100 / max(1, total)), '{} of {} searches finished'.format(done, total))
+        dialog.update(int(done * 100 / max(1, total)), '{} of {} searches finished'.format(done, total))
 
-    try:
-        completed, partial = parallel.collect(jobs, _search_site, workers=8 if widget else 6,
-                                              seconds=12 if widget else 25,
-                                              cancelled=dialog.iscanceled if dialog else lambda: False,
-                                              progress=progress if dialog else None)
-    finally:
-        if dialog:
-            dialog.close()
-    # A provider may return featured movies alongside its actual search matches.
+    options = dict(workers=8 if widget else 6, cancelled=cancelled,
+                   progress=progress if dialog else None)
+    started = time.monotonic()
+    primary, partial = parallel.collect(jobs, run, seconds=total_time - retry_time, **options)
+    limit = 60 if widget else None
+    matches = search_results.rank_results(primary, query, alternate, limit)
+    batches = primary
+    if not matches and alternate and not cancelled():
+        remaining = total_time - (time.monotonic() - started)
+        if remaining > 0.5:
+            retries = [(site, alternate, language) for site, _, language in jobs[:8]]
+            followup, incomplete = parallel.collect(retries, run, seconds=remaining, **options)
+            batches = primary + followup
+            partial = partial or incomplete
+            matches = search_results.rank_results(batches, query, alternate, limit)
+    measured = dict(timings)
+    for job, answer in batches:
+        if answer and answer[1]:
+            elapsed = answer[0]
+            key = search_results.timed_key(job)
+            measured[key] = round(0.7 * measured.get(key, elapsed) + 0.3 * elapsed, 3)
+    return matches, partial, measured
+
+
+def global_search(query=None, widget=False, live=False):
+    if query is None and not widget:
+        query = control.keyboard_query('Search movies & shows')
+    query = (query or '').strip()[:widget_input.LIMIT]
+    if not search_results.search_title(query):
+        experience.finish([], cache_to_disc=not widget)
+        return
+
+    def obsolete():
+        return live and widget_input.current_query(control.xbmc) != query
+
+    if obsolete():
+        control.eod(control._handle, succeeded=False, cacheToDisc=False)
+        return
+    store = experience.database()
+    health = {item['site']: item for item in store.items('health')}
+    enabled = [site for site in experience.enabled_sources() if site not in SEARCH_EXCLUDED
+               and (not widget or site != 'gmala')
+               and (health.get(site, {}).get('available') is not False
+                    or time.time() - health[site]['updated'] >= 1800)]
+    # The key includes options that can change eligible sources and results.
+    scope = repr((control._version, enabled, widget, control.get_setting('adult'), control.get_setting('mirror')))
+    record = {'site': 'search', 'url': store.key({'site': query.casefold(), 'url': scope}), 'scope': scope}
+    snapshot = store.get('search_results', store.key(record))
+    partial = False
+    if snapshot.get('scope') == scope and time.time() - snapshot['updated'] < 300:
+        matches = snapshot['matches']
+        partial = snapshot.get('partial', False)
+    else:
+        dialog = None
+        if not widget:
+            dialog = control.DialogProgress()
+            dialog.create('Searching your sources', query)
+        timing_record = {'site': 'timing', 'url': ''}
+        timings = store.get('search_timing', store.key(timing_record)).get('values', {})
+        try:
+            matches, partial, measured = _collect_search(
+                _search_jobs(enabled, query), query, widget,
+                lambda: obsolete() or bool(dialog and dialog.iscanceled()), dialog, timings)
+            cancelled = bool(dialog and dialog.iscanceled())
+        finally:
+            if dialog:
+                dialog.close()
+        if obsolete():
+            control.eod(control._handle, succeeded=False, cacheToDisc=False)
+            return
+        if not cancelled:
+            if measured != timings:
+                store.save('search_timing', dict(timing_record, values=measured))
+            if matches:
+                store.save('search_results', dict(record, matches=matches, partial=partial))
+    # A broader query can reuse titles already found by a recent, more specific
+    # search. Recheck the literal title and current settings before reusing it.
+    normalized = search_results.search_title(query)
     terms = normalized.split()
-    results = []
-    for _, entries in completed:
-        for site, mode, movie in entries or ():
-            title = search_title(movie[0])
-            if search_matches(title, terms):
-                results.append((title, site, mode, movie))
-
-    def rank(entry):
-        title, site = entry[:2]
-        return (title != normalized, not title.startswith(normalized + ' '),
-                normalized not in title, len(title), title, site)
-
-    results.sort(key=rank)
-    rows, seen = [], set()
-    for _, site, mode, movie in results:
-        key = (site, movie[2])
-        if key in seen:
-            continue
-        seen.add(key)
+    now = time.time()
+    recently_found = [
+        candidate
+        for previous in store.items('search_results')
+        if previous.get('scope') == scope and now - previous['updated'] < 300
+        for candidate in previous['matches']
+        if search_results.search_matches(search_results.search_title(candidate[2][0]), terms)
+    ]
+    if recently_found:
+        literal = [entry for entry in matches
+                   if search_results.search_matches(search_results.search_title(entry[2][0]), terms)]
+        matches = search_results.sort_matches(literal + recently_found, normalized, 60 if widget else None)
+    rows = []
+    for site, mode, movie, language in matches:
+        title, details = search_results.caption(movie[0] or 'Unknown', language)
         entry = experience.title_row(site, movie[0] or 'Unknown', movie[1] or control._icon, movie[2], mode)
-        entry[1].setLabel((movie[0] or 'Unknown') + ' [COLOR grey]• ' + sitenames[site] + '[/COLOR]')
+        item = entry[1]
+        provider = sitenames[site] + (' · ' + language.capitalize() if language else '')
+        item.setLabel((movie[0] or 'Unknown') + ' [COLOR grey]• ' + provider + '[/COLOR]')
+        item.setProperty('IndianMovieHub.SearchTitle', title)
+        item.setProperty('IndianMovieHub.SearchDetails', details)
         rows.append(entry)
-        if widget and len(rows) >= 60:
-            break
+    if obsolete():
+        control.eod(control._handle, succeeded=False, cacheToDisc=False)
+        return
     if not widget:
         if not rows:
             control.notify('No matches. Try a shorter title or another source.')

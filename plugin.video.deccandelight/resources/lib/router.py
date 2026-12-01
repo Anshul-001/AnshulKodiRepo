@@ -97,7 +97,8 @@ def _dispatch(params):
             resolveurl.display_settings()
         elif action == '13':
             from resources.lib.deccandelight import global_search
-            global_search(params.get('query'), widget=params.get('widget') == '1')
+            global_search(params.get('query'), widget=params.get('widget') == '1',
+                          live=params.get('ui') == 'af2')
         elif action == '14':
             from resources.lib.experience import smart_play
             smart_play(params['site'], params.get('title', 'Unknown'), params['iurl'], params.get('thumb', ''))

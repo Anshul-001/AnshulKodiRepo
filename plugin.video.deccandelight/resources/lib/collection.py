@@ -8,7 +8,8 @@ import time
 
 
 class Collection:
-    LIMITS = {'watchlist': 500, 'recent': 100, 'favorites': 50, 'health': 50}
+    LIMITS = {'watchlist': 500, 'recent': 100, 'favorites': 50, 'health': 50,
+              'search_results': 40, 'search_timing': 1}
 
     def __init__(self, path):
         self.path = path
@@ -54,6 +55,19 @@ class Collection:
             except (ValueError, TypeError):
                 continue
         return result
+
+    def get(self, kind, key):
+        with self.connection() as conn:
+            row = conn.execute('SELECT value,updated FROM collection WHERE kind=? AND id=?',
+                               (kind, key)).fetchone()
+        if row:
+            try:
+                item = json.loads(row[0])
+                if isinstance(item, dict):
+                    return dict(item, id=key, updated=row[1])
+            except (ValueError, TypeError):
+                pass
+        return {}
 
     def remove(self, kind, key):
         with self.connection() as conn:

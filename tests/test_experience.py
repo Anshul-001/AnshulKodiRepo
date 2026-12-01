@@ -270,6 +270,66 @@ class ExperienceTests(unittest.TestCase):
         self.assertEqual(len(self.rows), 4)
         self.assertTrue(any(item.label.startswith('Crazy Kalyanam (2026)') for _, item, _ in self.rows))
 
+    def test_repeat_search_reuses_matching_results_but_never_caches_a_miss(self):
+        def search(job, deadline, stop):
+            source, query, _ = job
+            return [(source, 8, ('Crazy Kalyanam', 'poster', 'https://example.com/title'))] if query == 'Kalyanam' else []
+
+        self.settings.update({'todaypk': 'false', 'yodesi': 'false', 'ary': 'false'})
+        with patch.object(self.app, '_search_site', side_effect=search) as fetch:
+            for query in ('Kalyanam', 'Kalyanam', 'another title', 'another title'):
+                self.app.global_search(query, widget=True)
+        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual(len(self.rows), 2)
+
+    def test_outdated_widget_query_cannot_publish_or_be_cached(self):
+        with patch.object(self.app.widget_input, 'current_query', side_effect=['Kalyanam', 'Vikram', 'Vikram']), \
+                patch.object(self.app, '_search_site') as fetch, \
+                patch.object(stubs.control, 'eod') as finish:
+            self.app.global_search('Kalyanam', widget=True, live=True)
+        fetch.assert_not_called()
+        self.assertEqual(self.rows, [])
+        self.assertEqual(self.ux.database().items('search_results'), [])
+        finish.assert_called_once_with(1, succeeded=False, cacheToDisc=False)
+
+    def test_broader_query_keeps_recent_exact_title_when_provider_only_returns_other_matches(self):
+        def search(job, deadline, stop):
+            site, query, _ = job
+            if query == 'Crazy Kalyanam':
+                return [(site, 8, ('Crazy Kalyanam (2026)', 'poster', 'https://example.com/crazy'))]
+            return [(site, 8, ('Kalyanam (2018)', 'poster', 'https://example.com/kalyanam'))]
+
+        self.settings.update({'todaypk': 'false', 'yodesi': 'false', 'ary': 'false'})
+        with patch.object(self.app, '_search_site', side_effect=search):
+            self.app.global_search('Crazy Kalyanam', widget=True)
+            self.rows.clear()
+            self.app.global_search('Kalyanam', widget=True)
+        self.assertEqual([item.tag.values['setTitle'][0] for _, item, _ in self.rows],
+                         ['Kalyanam (2018)', 'Crazy Kalyanam (2026)'])
+
+
+class SearchInputTests(unittest.TestCase):
+    def test_debounce_releases_only_the_latest_term_and_encodes_once(self):
+        from resources.lib.widget_input import Debouncer
+        debounce = Debouncer()
+        self.assertIsNone(debounce.update('L', 0))
+        self.assertIsNone(debounce.update('Law', 0.3))
+        self.assertIsNone(debounce.update('Law & Order', 0.6))
+        self.assertIsNone(debounce.update('Law & Order', 1.1))
+        self.assertEqual(debounce.update('Law & Order', 1.2), 'Law+%26+Order')
+        self.assertIsNone(debounce.update('Law & Order', 1.9))
+        self.assertEqual(debounce.update('', 2.0), '')
+
+    def test_spelling_fallback_and_version_metadata(self):
+        from resources.lib import search_results
+        self.assertEqual(search_results.variant('Kalyānam'), 'Kalyanam')
+        self.assertEqual(search_results.variant('Baahubali'), 'Bahubali')
+        self.assertTrue(search_results.near_match('crazy kalyanam 2026', ['crazy', 'kalyanum']))
+        self.assertFalse(search_results.near_match('toxic 2026', ['crazy', 'kalyanum']))
+        self.assertEqual(search_results.caption(
+            'Crazy Kalyanam (2026) [COLOR cyan][I]with subtitles[/I][/COLOR]', 'telugu'),
+            ('Crazy Kalyanam (2026)', 'Telugu · Subtitles'))
+
 
 
 class EngineTests(unittest.TestCase):
