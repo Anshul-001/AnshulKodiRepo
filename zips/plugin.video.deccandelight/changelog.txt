@@ -1,3 +1,6 @@
+[B]Version 2.3.5 - 30 Nov 2026[/B]
+- Pace Einthusan language searches to avoid provider rate limits.
+
 [B]Version 2.3.4 - 30 Nov 2026[/B]
 - Let Arctic Fuse 2 search after a short pause in typing and discard old queries.
 - Cache successful searches for five minutes and prioritize responsive providers.

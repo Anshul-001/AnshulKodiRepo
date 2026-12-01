@@ -232,8 +232,11 @@ def _collect_search(jobs, query, widget, cancelled, dialog, timings):
     def progress(done, total):
         dialog.update(int(done * 100 / max(1, total)), '{} of {} searches finished'.format(done, total))
 
+    # Einthusan rate-limits concurrent language searches. Let its languages
+    # share one paced worker while the other sources still run in parallel.
     options = dict(workers=8 if widget else 6, cancelled=cancelled,
-                   progress=progress if dialog else None)
+                   progress=progress if dialog else None,
+                   serial=lambda job: job[0] == 'einthusan', pause=0.75)
     started = time.monotonic()
     primary, partial = parallel.collect(jobs, run, seconds=total_time - retry_time, **options)
     limit = 60 if widget else None

@@ -4,7 +4,8 @@ import threading
 import time
 
 
-def collect(jobs, function, workers=4, seconds=20, cancelled=lambda: False, progress=None):
+def collect(jobs, function, workers=4, seconds=20, cancelled=lambda: False, progress=None,
+            serial=None, pause=0):
     jobs = list(jobs)
     if cancelled():
         return [], bool(jobs)
@@ -12,20 +13,31 @@ def collect(jobs, function, workers=4, seconds=20, cancelled=lambda: False, prog
     output = queue.Queue()
     stop = threading.Event()
     deadline = time.monotonic() + seconds
+    serial_batch = []
     for index, job in enumerate(jobs):
-        pending.put((index, job))
+        if serial and serial(job):
+            if not serial_batch:
+                pending.put(serial_batch)
+            serial_batch.append((index, job))
+        else:
+            pending.put([(index, job)])
 
     def work():
         while not stop.is_set() and time.monotonic() < deadline:
             try:
-                index, job = pending.get_nowait()
+                batch = pending.get_nowait()
             except queue.Empty:
                 break
-            try:
-                value = function(job, deadline, stop)
-            except Exception:
-                value = None
-            output.put((index, value))
+            for position, (index, job) in enumerate(batch):
+                if position and stop.wait(pause):
+                    break
+                if stop.is_set() or time.monotonic() >= deadline:
+                    break
+                try:
+                    value = function(job, deadline, stop)
+                except Exception:
+                    value = None
+                output.put((index, value))
 
     for _ in range(min(max(1, workers), len(jobs))):
         threading.Thread(target=work, daemon=True).start()

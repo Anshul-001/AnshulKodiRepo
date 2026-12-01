@@ -373,6 +373,29 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(rows,[(0,'fast')]);self.assertTrue(partial)
         self.assertTrue(stopped.wait(0.3))
 
+    def test_serial_provider_is_paced_without_blocking_other_sources(self):
+        tamil_started = threading.Event()
+        other_finished = threading.Event()
+        finished = {}
+
+        def task(job, deadline, stop):
+            if job == 'tamil':
+                tamil_started.set()
+                assert other_finished.wait(0.5)
+            elif job == 'other':
+                assert tamil_started.wait(0.5)
+                other_finished.set()
+            else:
+                assert time.monotonic() - finished['tamil'] >= 0.04
+            finished[job] = time.monotonic()
+            return job
+
+        rows, partial = parallel.collect(
+            ['tamil', 'telugu', 'other'], task, workers=2, seconds=2,
+            serial=lambda job: job != 'other', pause=0.05)
+        self.assertFalse(partial)
+        self.assertEqual(rows, [(job, job) for job in ('tamil', 'telugu', 'other')])
+
     def test_cancelled_pool_does_not_start_requests(self):
         calls=[]
         result,partial=parallel.collect([1],lambda *args:calls.append(args),cancelled=lambda:True)
