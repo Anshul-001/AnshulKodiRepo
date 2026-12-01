@@ -46,10 +46,10 @@ def row(title, url, image, plot='', folder=True):
     return url, item, folder
 
 
-def finish(rows, content='movies'):
+def finish(rows, content='movies', cache_to_disc=True):
     control.addDir(control._handle, rows, len(rows))
     control.setContent(control._handle, content)
-    control.eod(control._handle)
+    control.eod(control._handle, cacheToDisc=cache_to_disc)
 
 
 def home():

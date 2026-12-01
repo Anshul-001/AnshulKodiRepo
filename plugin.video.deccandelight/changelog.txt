@@ -1,3 +1,11 @@
+[B]Version 2.3.2 - 30 Nov 2026[/B]
+- Let skin widgets pass a search term directly to Search Everything and
+  display matching movies and shows from enabled providers without a dialog.
+- Include all eight Einthusan languages and searchable official TV catalogs.
+  Rank title matches first and retain alternative providers.
+- Restore MovieHax, Hindi Links 4U and Desi Cinemas domains and current listings.
+  Follow published Desi Cinemas player frames and retain legacy server links.
+
 [B]Version 2.3.1 - 04 Oct 2026[/B]
 - Restore 0GoMovies using its current ogomovies.dev domain and real genre menus.
 - Parse the current movie cards, lazy poster images, pagination and public

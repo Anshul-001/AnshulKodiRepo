@@ -19,9 +19,9 @@
   },
   "moviehax": {
     "probe": "genre/hindi-dubbed-movies/",
-    "marker": "items normal",
+    "marker": "items full",
     "mirrors": [
-      "https://moviehax.watch/"
+      "https://moviehax.run/"
     ]
   },
   "gomovies": {
@@ -59,6 +59,20 @@
     "mirrors": [
       "https://todaypk.biz/",
       "https://www.todaypk.com.pk/"
+    ]
+  },
+  "hlinks": {
+    "probe": "category/hindi-movies/",
+    "marker": "nag cf",
+    "mirrors": [
+      "https://www.hindilinks4u.zip/"
+    ]
+  },
+  "dcine": {
+    "probe": "movie/hindi/",
+    "marker": "TPost B",
+    "mirrors": [
+      "https://www.desi-cinemas.to/"
     ]
   }
 }

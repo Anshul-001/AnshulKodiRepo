@@ -28,6 +28,9 @@ from resources.lib.base import Scraper
 from six.moves import urllib_parse
 
 
+SEARCH_LANGUAGES = ('tamil', 'telugu', 'hindi', 'malayalam', 'kannada', 'bengali', 'marathi', 'punjabi')
+
+
 class einthusan(Scraper):
     def __init__(self):
         Scraper.__init__(self)
@@ -130,7 +133,11 @@ class einthusan(Scraper):
 
         return cats, 7
 
-    def get_items(self, iurl):
+    def search_language(self, language, query):
+        params = urllib_parse.urlencode({'lang': language, 'query': query})
+        return self.get_items(self.bu + 'movie/results/?' + params, first_page=True)
+
+    def get_items(self, iurl, first_page=False):
         clips = []
         if iurl.endswith('='):
             search_text = self.get_SearchQuery('Einthusan')
@@ -164,6 +171,8 @@ class einthusan(Scraper):
                 nmode = 7
 
             paginator = re.search(r'>(Page[^<]+).+?data-disabled=""\s*href="([^"]+)"><i>&#xe956;</i><p>Next<', html, re.DOTALL)
+            if first_page:
+                break
             if paginator:
                 iurl = self.bu[:-1] + paginator.group(2).replace('&amp;', '&')
             else:
@@ -171,7 +180,7 @@ class einthusan(Scraper):
 
             xbmc.sleep(3000)
 
-        if nextpg:
+        if nextpg and not first_page:
             title = 'Next Page.. (Currently in {})'.format(paginator.group(1))
             clips.append((title, self.nicon, iurl))
 

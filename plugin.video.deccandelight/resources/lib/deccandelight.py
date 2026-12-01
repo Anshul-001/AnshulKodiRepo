@@ -173,37 +173,87 @@ def list_sites():
     experience.home()
 
 
+# The owner previously excluded these unavailable providers from repairs.
+SEARCH_EXCLUDED = {'tyogi', 'hflinks', 'wompk'}
+CATALOG_SEARCH = {'ary', 'geo', 'hum'}
+
+
+def search_title(value):
+    return ' '.join(re.findall(r'\w+', re.sub(r'\[/?(?:COLOR[^\]]*|I|B)\]', '', value,
+                                              flags=re.I).casefold()))
+
+
 def _search_site(job, deadline, stop):
-    site, query = job
+    site, query, language = job
     with client.request_budget(deadline, stop):
         scraper = scraper_for(site)
         scraper.get_SearchQuery = lambda _: query
-        menu, mode, icon = cache.get(scraper.get_menu, cache_duration)
-        surl = next((url.split('MMMM')[0] for title, url in menu.items() if 'Search' in title), None)
-        if not surl:
+        if language:
+            items, mode = scraper.search_language(language, query)
+            return [(site, mode, item) for item in items]
+        menu, menu_mode, _ = cache.get(scraper.get_menu, cache_duration)
+        search = next((url for label, url in menu.items()
+                       if 'Search by Movie' in label or ('Search' in label and site != 'gmala')), None)
+        if search:
+            items, mode = scraper.get_items(search.split('MMMM', 1)[0])
+            return [(site, mode, item) for item in items if not item[0].startswith('Next Page')]
+        if site not in CATALOG_SEARCH:
             return []
-        movies, imode = scraper.get_items(surl)
-        return [(site, imode, movie) for movie in movies if 'Next Page' not in movie[0]]
+        terms = set(search_title(query).split())
+        results = []
+        for target in menu.values():
+            path, _, override = target.partition('MMMM')
+            if int(override or menu_mode) != 5 or stop.is_set():
+                continue
+            shows, mode = cache.get(scraper.get_second, cache_duration, path)
+            results.extend((site, mode, item) for item in shows
+                           if not item[0].startswith('Next Page')
+                           and terms.issubset(search_title(item[0]).split()))
+        return results
 
 
-def global_search():
-    query = control.keyboard_query('Search movies & shows')
-    if not query:
-        experience.finish([])
+def global_search(query=None, widget=False):
+    if query is None and not widget:
+        query = control.keyboard_query('Search movies & shows')
+    query = (query or '').strip()[:160]
+    normalized = search_title(query)
+    if not normalized:
+        experience.finish([], cache_to_disc=not widget)
         return
-    dialog = control.DialogProgress()
-    dialog.create('Searching your sources', query)
+    dialog = None
+    if not widget:
+        dialog = control.DialogProgress()
+        dialog.create('Searching your sources', query)
     health = {item['site']: item for item in experience.database().items('health')}
-    enabled = [site for site in experience.enabled_sources()
-               if health.get(site, {}).get('available') is not False or time.time() - health[site]['updated'] >= 1800]
+    enabled = [site for site in experience.enabled_sources() if site not in SEARCH_EXCLUDED
+               and (not widget or site != 'gmala')
+               and (health.get(site, {}).get('available') is not False
+                    or time.time() - health[site]['updated'] >= 1800)]
+    jobs = [(site, query, None) for site in enabled if site != 'einthusan']
+    if 'einthusan' in enabled:
+        from resources.scrapers.einthusan import SEARCH_LANGUAGES
+        jobs.extend(('einthusan', query, language) for language in SEARCH_LANGUAGES)
+
+    def progress(done, total):
+        if dialog:
+            dialog.update(int(done * 100 / max(1, total)), '{} of {} searches finished'.format(done, total))
+
     try:
-        jobs, partial = parallel.collect([(site, query) for site in enabled], _search_site,
-                                        workers=5, seconds=25, cancelled=dialog.iscanceled,
-                                        progress=lambda done, total: dialog.update(int(done * 100 / max(1,total)), '{} of {} sources finished'.format(done,total)))
+        completed, partial = parallel.collect(jobs, _search_site, workers=8 if widget else 6,
+                                              seconds=12 if widget else 25,
+                                              cancelled=dialog.iscanceled if dialog else lambda: False,
+                                              progress=progress if dialog else None)
     finally:
-        dialog.close()
-    results = [entry for _, entries in jobs if entries for entry in entries]
-    results.sort(key=lambda entry: (query.lower() not in entry[2][0].lower(), entry[2][0].lower(), entry[0]))
+        if dialog:
+            dialog.close()
+    results = [entry for _, entries in completed if entries for entry in entries]
+
+    def rank(entry):
+        title = search_title(entry[2][0])
+        return (title != normalized, not title.startswith(normalized + ' '),
+                normalized not in title, len(title), title, entry[0])
+
+    results.sort(key=rank)
     rows, seen = [], set()
     for site, mode, movie in results:
         key = (site, movie[2])
@@ -213,11 +263,14 @@ def global_search():
         entry = experience.title_row(site, movie[0] or 'Unknown', movie[1] or control._icon, movie[2], mode)
         entry[1].setLabel((movie[0] or 'Unknown') + ' [COLOR grey]• ' + sitenames[site] + '[/COLOR]')
         rows.append(entry)
-    if not rows:
-        control.notify('No matches. Try a shorter title or another source.')
-    elif partial:
-        control.notify('Showing completed searches. Some sources did not finish.')
-    experience.finish(rows)
+        if widget and len(rows) >= 60:
+            break
+    if not widget:
+        if not rows:
+            control.notify('No matches. Try a shorter title or another source.')
+        elif partial:
+            control.notify('Showing completed searches. Some sources did not finish.')
+    experience.finish(rows, cache_to_disc=not widget)
 
 
 def list_menu(site):

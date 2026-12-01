@@ -26,7 +26,8 @@ from six.moves import urllib_parse
 class hlinks(Scraper):
     def __init__(self):
         Scraper.__init__(self)
-        self.bu = 'https://www.hindilinks4u.asia/category/'
+        self.bu = self.resolve_domain('hlinks', ['https://www.hindilinks4u.zip/'],
+                                      'category/hindi-movies/', 'nag cf') + 'category/'
         self.icon = self.ipath + 'hlinks.png'
         self.list = {
             '01Latest': self.bu[:-9],

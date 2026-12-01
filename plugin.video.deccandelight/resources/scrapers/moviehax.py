@@ -21,13 +21,14 @@ import re
 from bs4 import BeautifulSoup, SoupStrainer
 from resources.lib import client
 from resources.lib.base import Scraper
+from resources.lib.htmlutils import absolute, document, thumbnail
 from six.moves import urllib_parse
 
 
 class moviehax(Scraper):
     def __init__(self):
         Scraper.__init__(self)
-        self.bu = self.resolve_domain('moviehax', ['https://moviehax.watch/'], 'genre/hindi-dubbed-movies/', 'items normal') + 'genre/'
+        self.bu = self.resolve_domain('moviehax', ['https://moviehax.run/'], 'genre/hindi-dubbed-movies/', 'items full') + 'genre/'
         self.icon = self.ipath + 'moviehax.png'
         self.list = {'01Hindi': self.bu + 'bollywood-movies/',
                      '02Netflix': self.bu + 'netflix/',
@@ -55,47 +56,41 @@ class moviehax(Scraper):
             iurl += search_text
 
         html = client.request(iurl)
+        soup = document(html)
 
         if is_search:
-            mlink = SoupStrainer('div', {'class': 'search-page'})
-            mdiv = BeautifulSoup(html, "html.parser", parse_only=mlink)
-            items = mdiv.find_all('div', {'class': 'result-item'})
+            items = soup.select('.search-page .result-item')
             for item in items:
                 tdiv = item.find('div', {'class': 'title'})
                 if not tdiv:
                     continue
-                link = tdiv.find('a')
-                title = link.text.strip()
+                link = tdiv.find('a', href=True)
+                if not link:
+                    continue
+                title = link.get_text(' ', strip=True)
                 year = item.find('span', {'class': 'year'})
                 if year and year.text.strip() and year.text.strip() not in title:
                     title += ' ({0})'.format(year.text.strip())
-                url = link['href']
-                try:
-                    thumb = item.find('img')['src']
-                except:
-                    thumb = self.icon
-
-                movies.append((title, thumb, url))
+                url = absolute(iurl, link['href'])
+                if url:
+                    movies.append((title, thumbnail(item, iurl, self.icon), url))
         else:
-            mlink = SoupStrainer('div', {'class': 'items normal'})
-            mdiv = BeautifulSoup(html, "html.parser", parse_only=mlink)
-            items = mdiv.find_all('article', {'id': re.compile('^post')})
+            items = soup.select('.items article[id^=post]')
             for item in items:
-                title = item.find('h3').text.strip()
+                link = item.select_one('h3 a[href]') or item.find('a', href=True)
+                heading = item.find('h3')
+                if not link or not heading:
+                    continue
+                title = heading.get_text(' ', strip=True)
                 qual = item.find('span', {'class': 'quality'})
                 if qual:
                     if qual.text not in title:
                         title += ' ({0})'.format(qual.text)
-                url = item.find('a')['href']
-                try:
-                    thumb = item.find('img')['src']
-                except:
-                    thumb = self.icon
+                url = absolute(iurl, link['href'])
+                if url:
+                    movies.append((title, thumbnail(item, iurl, self.icon), url))
 
-                movies.append((title, thumb, url))
-
-        plink = SoupStrainer('div', {'class': 'pagination'})
-        Paginator = BeautifulSoup(html, "html.parser", parse_only=plink)
+        Paginator = soup.select_one('.pagination') or soup
         nextico = Paginator.find('i', {'id': 'nextpagination'})
         nextanchor = nextico.find_parent('a') if nextico else None
         if nextanchor and nextanchor.get('href'):

@@ -225,6 +225,33 @@ class ExperienceTests(unittest.TestCase):
         self.assertEqual(len(self.rows),2)
         self.assertEqual(getattr(stubs.control,'PRESET_QUERY',None),before)
 
+    def test_widget_search_uses_encoded_search_term_without_opening_dialogs(self):
+        from resources.lib.router import routing
+
+        term = 'A & B + 50% தமிழ்'
+        searched = []
+
+        class Provider:
+            def get_menu(self):
+                return {'99Search': 'https://site/?s='}, 7, 'icon'
+
+            def get_items(self, url):
+                searched.append(self.get_SearchQuery('Source'))
+                return [(term, 'poster', 'https://site/title/'),
+                        ('Next Page...', 'poster', 'https://site/?page=2')], 8
+
+        self.settings.update({'ary': 'false', 'yodesi': 'false'})
+        with patch.object(stubs.control, 'keyboard_query', create=True) as keyboard, \
+                patch.object(stubs.control, 'DialogProgress') as progress, \
+                patch.object(stubs.control, 'eod') as finish, \
+                patch.object(self.app, 'scraper_for', side_effect=lambda site: Provider()):
+            routing(self.ux.route(13, widget=1, query=term).split('?', 1)[1])
+        keyboard.assert_not_called()
+        progress.assert_not_called()
+        finish.assert_called_once_with(1, cacheToDisc=False)
+        self.assertEqual(searched, [term, term])
+        self.assertEqual(len(self.rows), 2)
+
 
 
 class EngineTests(unittest.TestCase):

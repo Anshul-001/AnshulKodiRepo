@@ -15,9 +15,9 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with this program. If not, see <http://www.gnu.org/licenses/>.
 '''
-from bs4 import BeautifulSoup, SoupStrainer
 from resources.lib import client
 from resources.lib.base import Scraper
+from resources.lib.htmlutils import absolute, document, thumbnail
 from six.moves import urllib_parse
 import re
 
@@ -25,14 +25,17 @@ import re
 class dcine(Scraper):
     def __init__(self):
         Scraper.__init__(self)
-        self.bu = 'https://desicinemas.to/category/'
+        self.bu = self.resolve_domain('dcine', ['https://www.desi-cinemas.to/'],
+                                      'movie/hindi/', 'TPost B')
         self.icon = self.ipath + 'dcine.png'
-        self.videos = []
-        self.list = {'01Bollywood': self.bu + 'bollywood-movies/',
-                     '02Hindi Dubbed': self.bu + 'hindi-dubbed-movies/',
-                     '03Punjabi': self.bu + 'punjabi-movies/',
-                     '04Gujrati': self.bu + 'gujarati-movies/',
-                     '99[COLOR yellow]** Search **[/COLOR]': self.bu[:-9] + '?s='}
+        self.list = {'01Latest movies': self.bu + 'movie/',
+                     '02Hindi Movies': self.bu + 'movie/hindi/',
+                     '03Hindi Dubbed': self.bu + 'hindi-dubbed/',
+                     '04Telugu': self.bu + 'movie/telugu/',
+                     '05Tamil': self.bu + 'movie/tamilzv/',
+                     '06Punjabi': self.bu + 'movie/punjabii/',
+                     '07English': self.bu + 'movie/english/',
+                     '99[COLOR yellow]** Search **[/COLOR]': self.bu + '?s='}
 
     def get_menu(self):
         return (self.list, 7, self.icon)
@@ -44,48 +47,50 @@ class dcine(Scraper):
             search_text = urllib_parse.quote_plus(search_text)
             url = url + search_text
 
-        html = client.request(url, headers=self.hdr)
-        mlink = SoupStrainer('ul', {'class': re.compile('^MovieList')})
-        mdiv = BeautifulSoup(html, "html.parser", parse_only=mlink)
-        plink = SoupStrainer('div', {'class': 'nav-links'})
-        Paginator = BeautifulSoup(html, "html.parser", parse_only=plink)
-        items = mdiv.find_all('article', {'class': 'TPost B'})
+        soup = document(client.request(url, headers=self.hdr))
+        items = soup.select('ul.MovieList article.TPost.B')
 
         for item in items:
-            title = item.h2.text
-            title = title + ' (' + item.find('span', {'class': 'Date'}).text + ')' if item.find('span', {'class': 'Date'}) else title
-            url = item.find('a')['href']
-            try:
-                thumb = item.find('img')['data-src']
-            except:
-                thumb = self.icon
-            movies.append((title, thumb, url))
+            heading = item.select_one('h2.Title, h2')
+            link = item.select_one('h2 a[href], a[href*="/movies/"]')
+            page = absolute(url, link['href']) if link else ''
+            if not page or not heading:
+                continue
+            title = heading.get_text(' ', strip=True)
+            year = item.select_one('span.Date')
+            if year and re.fullmatch(r'\d{4}', year.get_text(strip=True)):
+                title += ' (' + year.get_text(strip=True) + ')'
+            movies.append((title, thumbnail(item, url, self.icon), page))
 
-        r = Paginator.find('i', {'class': 'fa-arrow-right'})
-        if r:
-            purl = Paginator.find_all('a')[-1]['href']
-            pre = purl.split('/')[-2]
-            currpg = int(pre) - 1
-            lastpg = Paginator.find_all('a', {'class': 'page-link'})[-1].text
-            title = 'Next Page.. (Currently in Page {0} of {1})'.format(currpg, lastpg)
-            movies.append((title, self.nicon, purl))
+        arrow = soup.select_one('.nav-links .fa-arrow-right')
+        link = arrow.find_parent('a', href=True) if arrow else None
+        next_page = absolute(url, link['href']) if link else ''
+        if next_page and next_page != url:
+            movies.append(('Next Page...', self.nicon, next_page))
 
         return (movies, 8)
 
     def get_videos(self, url):
-        def process_item(item):
-            vid_link = item.get('href')
-            self.resolve_media(vid_link, self.videos)
-
-        html = client.request(url, headers=self.hdr)
-        mlink = SoupStrainer('ul', {'class': re.compile('^MovieList')})
-        videoclass = BeautifulSoup(html, "html.parser", parse_only=mlink)
-        links = videoclass.find_all('a', {'class': 'Button'})
-        threads = []
-        for link in links:
-            threads.append(self.Thread(process_item, link))
-
-        [i.start() for i in threads]
-        [i.join() for i in threads]
-
-        return sorted(self.videos)
+        soup = document(client.request(url, headers=self.hdr))
+        videos, seen = [], set()
+        for frame in soup.select('.VideoPlayer .Video iframe, .Video iframe'):
+            target = absolute(url, frame.get('data-litespeed-src') or frame.get('data-src') or frame.get('src'))
+            if not target or target in seen:
+                continue
+            seen.add(target)
+            parsed = urllib_parse.urlsplit(target)
+            if parsed.netloc == urllib_parse.urlsplit(url).netloc and 'trembed' in dict(urllib_parse.parse_qsl(parsed.query)):
+                embed = document(client.request(target, headers=self.hdr, referer=url))
+                for player in embed.select('iframe[src]'):
+                    media = absolute(target, player['src'])
+                    if media and media not in seen:
+                        seen.add(media)
+                        self.resolve_media(media, videos)
+            else:
+                self.resolve_media(target, videos)
+        for link in soup.select('ul.MovieList a.Button[href]'):
+            target = absolute(url, link['href'])
+            if target and target not in seen:
+                seen.add(target)
+                self.resolve_media(target, videos)
+        return sorted(videos)
