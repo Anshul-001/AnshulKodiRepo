@@ -63,6 +63,10 @@ class todaypk(Scraper):
         if url.endswith('?s='):
             url += urllib_parse.quote_plus(self.get_SearchQuery('Today PK'))
         soup = document(client.request(url))
+        if urllib_parse.urlsplit(url).path.rstrip('/').endswith('/search_movies'):
+            if any(heading.get_text(' ', strip=True).lower().startswith('no result found')
+                   for heading in soup.select('h1, h2, h3')):
+                return [], 8
         seen = set()
         for item in soup.select('div.boxed.film, #content div[id^="post-"]'):
             link = item.find('a', href=True)

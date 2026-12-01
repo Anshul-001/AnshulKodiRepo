@@ -1,3 +1,9 @@
+[B]Version 2.3.3 - 30 Nov 2026[/B]
+- Filter multi-provider search results by the title entered so unrelated
+  featured movies do not appear. Allow the last word to be partially typed.
+- Honor the no-results message on TodayPK search pages that also show featured films.
+- Preserve combining marks when matching titles written in Indic scripts.
+
 [B]Version 2.3.2 - 30 Nov 2026[/B]
 - Let skin widgets pass a search term directly to Search Everything and
   display matching movies and shows from enabled providers without a dialog.

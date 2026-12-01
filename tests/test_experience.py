@@ -252,6 +252,24 @@ class ExperienceTests(unittest.TestCase):
         self.assertEqual(searched, [term, term])
         self.assertEqual(len(self.rows), 2)
 
+    def test_widget_search_ignores_featured_movies_and_matches_partial_title(self):
+        def search(job, deadline, stop):
+            site = job[0]
+            return [(site, 8, (title, 'poster', 'https://example.com/' + str(index)))
+                    for index, title in enumerate(('Crazy Kalyanam (2026)', 'Toxic (2026)',
+                                                   'Awarapan 2', 'Crazy Morning', 'Kalyanam'))]
+
+        self.settings.update({'ary': 'false', 'yodesi': 'false'})
+        with patch.object(self.app, '_search_site', side_effect=search):
+            self.app.global_search('crazy kalya', widget=True)
+            partial_labels = [item.label for _, item, _ in self.rows]
+            self.rows.clear()
+            self.app.global_search('Kalyanam', widget=True)
+        self.assertEqual(len(partial_labels), 2)
+        self.assertTrue(all(label.startswith('Crazy Kalyanam (2026)') for label in partial_labels))
+        self.assertEqual(len(self.rows), 4)
+        self.assertTrue(any(item.label.startswith('Crazy Kalyanam (2026)') for _, item, _ in self.rows))
+
 
 
 class EngineTests(unittest.TestCase):

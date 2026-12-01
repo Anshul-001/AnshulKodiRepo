@@ -20,6 +20,7 @@ import re
 import importlib
 import tempfile
 import time
+import unicodedata
 
 import six
 from resources.lib import cache, client, control, experience, parallel, streams
@@ -179,8 +180,17 @@ CATALOG_SEARCH = {'ary', 'geo', 'hum'}
 
 
 def search_title(value):
-    return ' '.join(re.findall(r'\w+', re.sub(r'\[/?(?:COLOR[^\]]*|I|B)\]', '', value,
-                                              flags=re.I).casefold()))
+    value = re.sub(r'\[/?(?:COLOR[^\]]*|I|B)\]', '', value, flags=re.I)
+    value = unicodedata.normalize('NFC', value.casefold())
+    # Indic vowel signs and other combining marks belong to their words.
+    return ' '.join(''.join(char if char.isalnum() or unicodedata.category(char).startswith('M')
+                            else ' ' for char in value).split())
+
+
+def search_matches(title, terms):
+    words = title.split()
+    return (all(term in words for term in terms[:-1])
+            and any(word.startswith(terms[-1]) for word in words))
 
 
 def _search_site(job, deadline, stop):
@@ -199,7 +209,7 @@ def _search_site(job, deadline, stop):
             return [(site, mode, item) for item in items if not item[0].startswith('Next Page')]
         if site not in CATALOG_SEARCH:
             return []
-        terms = set(search_title(query).split())
+        terms = search_title(query).split()
         results = []
         for target in menu.values():
             path, _, override = target.partition('MMMM')
@@ -208,7 +218,7 @@ def _search_site(job, deadline, stop):
             shows, mode = cache.get(scraper.get_second, cache_duration, path)
             results.extend((site, mode, item) for item in shows
                            if not item[0].startswith('Next Page')
-                           and terms.issubset(search_title(item[0]).split()))
+                           and search_matches(search_title(item[0]), terms))
         return results
 
 
@@ -246,16 +256,23 @@ def global_search(query=None, widget=False):
     finally:
         if dialog:
             dialog.close()
-    results = [entry for _, entries in completed if entries for entry in entries]
+    # A provider may return featured movies alongside its actual search matches.
+    terms = normalized.split()
+    results = []
+    for _, entries in completed:
+        for site, mode, movie in entries or ():
+            title = search_title(movie[0])
+            if search_matches(title, terms):
+                results.append((title, site, mode, movie))
 
     def rank(entry):
-        title = search_title(entry[2][0])
+        title, site = entry[:2]
         return (title != normalized, not title.startswith(normalized + ' '),
-                normalized not in title, len(title), title, entry[0])
+                normalized not in title, len(title), title, site)
 
     results.sort(key=rank)
     rows, seen = [], set()
-    for site, mode, movie in results:
+    for _, site, mode, movie in results:
         key = (site, movie[2])
         if key in seen:
             continue

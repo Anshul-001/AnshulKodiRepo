@@ -202,6 +202,15 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0][2], 'https://todaypk.biz/example/full-movie.html')
 
+    def test_todaypk_no_results_does_not_show_featured_movies(self):
+        obj = self.scraper('todaypk')
+        url = 'https://todaypk.biz/search_movies?s=Crazy+Kalyanam'
+        self.pages[url] = (
+            '<div class="boxed film"><a href="/toxic.html"><h2>Toxic</h2></a></div>'
+            '<h1>No result found for CRAZY KALYANAM | Search Results</h1>'
+        )
+        self.assertEqual(obj.get_items(url), ([], 8))
+
     def test_todaypk_javascript_server_array_is_parsed_as_data(self):
         obj = self.scraper('todaypk')
         url = 'https://todaypk.biz/example.html'
