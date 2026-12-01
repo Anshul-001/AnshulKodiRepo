@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <addons>
-<addon id="plugin.video.deccandelight" version="2.2.1" name="Indian Movie Hub" provider-name="gujal">
+<addon id="plugin.video.deccandelight" version="2.3.5" name="Indian Movie Hub" provider-name="gujal">
 <requires>
 	<import addon="xbmc.python" version="3.0.0" />
 	<import addon="script.module.six" />
@@ -14,6 +14,7 @@
 <extension point="xbmc.python.pluginsource" library="main.py">
   	<provides>video</provides>
 </extension>
+<extension point="xbmc.service" library="service.py" />
 <extension point="xbmc.addon.metadata">
 	<summary>Movies and shows in Indian languages</summary>
 	<description>This addon provides access to entertainment in various Indian languages such as Tamil, Telugu, Malayalam, Kannada, and Hindi[CR]Indian Movie Hub is and always will be free and open-source. None of its code and resources may be sold or redistributed for any commercial purposes.[CR]Indian Movie Hub and its developers [B]DO NOT[/B] host, create, or distribute any of the content displayed in the addon, it simply scrapes ad financed public websites.[CR]Based on Deccan Delight by gujal (GPL-3.0).</description>
@@ -21,8 +22,8 @@
 	<website>https://github.com/Anshul-001/AnshulKodiRepo</website>
 	<disclaimer>Indian Movie Hub and its developers are not in any way affiliated with Kodi or any of the sites used in the addon.</disclaimer>
 	<assets>
-		<icon>icon.png</icon>
-		<fanart>fanart.jpg</fanart>
+		<icon>resources/images/hub-icon.png</icon>
+		<fanart>resources/images/hub-fanart.jpg</fanart>
 		<screenshot>resources/images/screenshot-01.jpg</screenshot>
 		<screenshot>resources/images/screenshot-02.jpg</screenshot>
 		<screenshot>resources/images/screenshot-03.jpg</screenshot>
